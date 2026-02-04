@@ -1,0 +1,217 @@
+<!--
+Pacchetto pronto per GitHub Pages:
+
+1. Salva questo file come `index.html`.
+2. Crea un repository su GitHub (es: `simulazione-sferetta`).
+3. Carica `index.html` nella root del repository.
+4. Vai su Settings → Pages → Branch main → root → Save.
+5. L'URL sarà tipo https://tuo-username.github.io/simulazione-sferetta/
+-->
+
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <title>Caduta di una sferetta in un liquido viscoso</title>
+  <style>
+    body { font-family: Arial, sans-serif; background:#f4f4f4; }
+    h2 { margin-bottom: 6px; }
+    .container { display: grid; grid-template-columns: 200px 230px 520px; gap: 10px; align-items: start; }
+    .panel { background: white; padding: 8px; border-radius: 8px; }
+    canvas { border-radius: 8px; cursor: crosshair; }
+    label { font-size: 0.82em; display:block; margin-top:5px; }
+    input[type=range] { width: 100%; }
+    button { margin-top:5px; width:100%; padding:4px; }
+    .info { font-size:0.82em; margin-top:6px; }
+  </style>
+</head>
+<body>
+
+<h2>Caduta di una sferetta in un liquido viscoso</h2>
+
+<div class="container">
+  <div class="panel">
+    <h3>Parametri</h3>
+
+    <label>Densità liquido (kg/m³): <span id="rhoLVal"></span></label>
+    <input type="range" id="rhoL" min="500" max="1500" value="1000" />
+
+    <label>Densità sfera (kg/m³): <span id="rhoSVal"></span></label>
+    <input type="range" id="rhoS" min="500" max="8000" value="3000" />
+
+    <label>Viscosità η (Pa·s): <span id="etaVal"></span></label>
+    <input type="range" id="eta" min="0.1" max="10" step="0.1" value="1" />
+
+    <label>Raggio sfera (m): <span id="rVal"></span></label>
+    <input type="range" id="r" min="0.002" max="0.02" step="0.001" value="0.01" />
+
+    <label>Scala grafico tempo</label>
+    <input type="range" id="tScale" min="0.5" max="5" step="0.1" value="1" />
+
+    <button onclick="startSim()">Avvia</button>
+    <button onclick="pauseSim()">Pausa</button>
+    <button onclick="reset()">Reset</button>
+
+    <div class="info">
+      <b>Velocità limite teorica</b><br>
+      <span id="vlim"></span> m/s
+    </div>
+  </div>
+
+  <div class="panel">
+    <canvas id="sim" width="200" height="280"></canvas>
+  </div>
+
+  <div class="panel">
+    <canvas id="graph" width="520" height="320"></canvas>
+  </div>
+</div>
+
+<script>
+const g = 9.81;
+const fondo = 280;
+let t = 0;
+let dt = 0.02;
+let y = 80;
+let v = 0;
+let data = [];
+let running = false;
+let hoverIndex = null;
+const totalTime = 5;
+
+const sim = document.getElementById('sim');
+const ctx = sim.getContext('2d');
+const graph = document.getElementById('graph');
+const gtx = graph.getContext('2d');
+
+function getParams(){ return {rhoL:+rhoL.value,rhoS:+rhoS.value,eta:+eta.value,r:+r.value}; }
+function startSim(){ running=true; }
+function pauseSim(){ running=false; }
+function reset(){ running=false; t=0; v=0; y=80; data=[{t:0,v:0,y:80}]; }
+function updateLabels(){ rhoLVal.textContent=rhoL.value; rhoSVal.textContent=rhoS.value; etaVal.textContent=eta.value; rVal.textContent=r.value; }
+
+function drawVector(x,y,F,color,label){
+  const maxArrow = sim.height*0.3;
+  const {rhoL,rhoS,eta,r}=getParams();
+  const V=4/3*Math.PI*r*r*r; const m=rhoS*V;
+  const Fmax=Math.max(m*g,rhoL*V*g,6*Math.PI*eta*r*Math.abs(v),1e-6);
+  const scale=maxArrow/Fmax;
+  const vy=F*scale;
+
+  ctx.strokeStyle=color; ctx.fillStyle=color; ctx.lineWidth=4;
+  ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(x,y+vy); ctx.stroke();
+  const s=Math.sign(vy)||1;
+  ctx.beginPath(); ctx.moveTo(x-8,y+vy-16*s); ctx.lineTo(x+8,y+vy-16*s); ctx.lineTo(x,y+vy); ctx.fill();
+  ctx.fillText(label,x+10,y+vy);
+}
+
+function step(){
+  const {rhoL,rhoS,eta,r}=getParams();
+  const V=4/3*Math.PI*r*r*r; const m=rhoS*V;
+  const Fg=m*g, Fa=rhoL*V*g, Fv=6*Math.PI*eta*r*v;
+  const a=(Fg-Fa-Fv)/m;
+  v+=a*dt; y+=v*dt*40; t+=dt;
+  data.push({t,v,y,Fg,Fa,Fv});
+  if(y>=fondo || t>=totalTime){ y=fondo; running=false; }
+}
+
+function drawSim(showIndex=null){
+  ctx.clearRect(0,0,sim.width,sim.height);
+  ctx.fillStyle='#bfe7ff'; ctx.fillRect(0,0,sim.width,sim.height);
+  const cx=sim.width/2;
+  const {r}=getParams();
+  const radPx=400*r;
+
+  let py = y;
+  let pf = {Fg:0,Fa:0,Fv:0};
+  if(showIndex!==null){ 
+    py = data[showIndex].y; 
+    pf = {Fg:data[showIndex].Fg, Fa:data[showIndex].Fa, Fv:data[showIndex].Fv}; 
+  } else {
+    const {rhoL,rhoS,eta}=getParams();
+    const V=4/3*Math.PI*r*r*r; const m=rhoS*V;
+    pf = {Fg:m*g, Fa:rhoL*V*g, Fv:6*Math.PI*eta*r*v};
+  }
+
+  ctx.fillStyle='#555'; ctx.beginPath(); ctx.arc(cx,py,radPx,0,2*Math.PI); ctx.fill();
+  drawVector(cx,py,pf.Fg,'red','Peso');
+  drawVector(cx,py,-pf.Fa,'green','Archimede');
+  drawVector(cx,py,-pf.Fv,'purple','Viscosa');
+}
+
+function drawGraph(){
+  gtx.clearRect(0,0,graph.width,graph.height);
+  gtx.fillStyle='white'; gtx.fillRect(0,0,graph.width,graph.height);
+
+  const m=50;
+  const w=graph.width-2*m;
+  const h=graph.height-2*m;
+  const tMax = totalTime / (+tScale.value);
+  const vMax = Math.max(...data.map(p=>p.v),0.01);
+
+  gtx.strokeStyle='#e0e0e0';
+  for(let i=0;i<=10;i++){
+    let x=m+i*w/10;
+    let y=m+i*h/10;
+    gtx.beginPath(); gtx.moveTo(x,m); gtx.lineTo(x,m+h); gtx.stroke();
+    gtx.beginPath(); gtx.moveTo(m,y); gtx.lineTo(m+w,y); gtx.stroke();
+  }
+
+  gtx.strokeStyle='black'; gtx.fillStyle='black';
+  gtx.beginPath(); gtx.moveTo(m,m+h); gtx.lineTo(m,m); gtx.stroke();
+  gtx.beginPath(); gtx.moveTo(m,m); gtx.lineTo(m-4,m+8); gtx.lineTo(m+4,m+8); gtx.fill();
+  gtx.beginPath(); gtx.moveTo(m,m+h); gtx.lineTo(m+w,m+h); gtx.stroke();
+  gtx.beginPath(); gtx.moveTo(m+w,m+h); gtx.lineTo(m+w-8,m+h-4); gtx.lineTo(m+w-8,m+h+4); gtx.fill();
+
+  gtx.font='11px Arial';
+  for(let i=0;i<=10;i++) gtx.fillText((i*tMax/10).toFixed(2),m+i*w/10-4,m+h+15);
+  for(let i=0;i<=5;i++){
+    let val=(i*vMax/5).toFixed(2);
+    let yP=m+h-i*h/5;
+    gtx.fillText(val,m-42,yP+4);
+  }
+
+  gtx.fillStyle='blue';
+  data.forEach(p=>{
+    if(p.t<=tMax){
+      const x=m+(p.t/tMax)*w;
+      const yP=m+h-(p.v/vMax)*h;
+      gtx.beginPath(); gtx.arc(x,yP,3,0,2*Math.PI); gtx.fill();
+    }
+  });
+
+  if(hoverIndex!==null){
+    drawSim(hoverIndex);
+    const p=data[hoverIndex];
+    const x=m+(p.t/tMax)*w;
+    const yP=m+h-(p.v/vMax)*h;
+    gtx.strokeStyle='red';
+    gtx.beginPath(); gtx.arc(x,yP,6,0,2*Math.PI); gtx.stroke();
+    gtx.fillStyle='black';
+    gtx.fillText(`v = ${p.v.toFixed(2)} m/s`,x+8,yP-8);
+  }
+
+  gtx.fillText('Tempo (s)',m+w/2-25,graph.height-25);
+  gtx.save(); gtx.translate(50,m+h/2+30); gtx.rotate(-Math.PI/2);
+  gtx.fillText('Velocità (m/s)',0,0); gtx.restore();
+}
+
+graph.addEventListener('mousemove',e=>{
+  const rect=graph.getBoundingClientRect();
+  const x=e.clientX-rect.left;
+  const m=50,w=graph.width-2*m;
+  const tSel=(x-m)/w*totalTime / (+tScale.value);
+  let min=Infinity; hoverIndex=null;
+  data.forEach((p,i)=>{ const d=Math.abs(p.t-tSel); if(d<min){min=d; hoverIndex=i;} });
+});
+
+graph.addEventListener('mouseleave',()=>hoverIndex=null);
+
+function updateVlim(){ const {rhoL,rhoS,eta,r}=getParams(); vlim.textContent=((2*r*r*g*(rhoS-rhoL))/(9*eta)).toFixed(3); }
+
+function loop(){ if(running) step(); drawSim(); drawGraph(); updateLabels(); updateVlim(); requestAnimationFrame(loop); }
+
+reset(); loop();
+</script>
+</body>
+</html>
